@@ -411,14 +411,32 @@ class Pipeline:
         return combine_votes(votes)
 
     async def stage_calibrate(self, task: Task) -> None:
+        reason, summary = await self._calibrate(task, self.settings.solver_models)
+        if reason:
+            task.reject(reason)
+        else:
+            task.advance(Stage.CALIBRATED, summary)
+
+    async def recalibrate(self, task: Task, models: list[str]) -> Task:
+        """Re-run only the difficulty check with other solver models, typically frontier models on tasks that
+        passed every other check with cheap ones. Rejects the task if it falls outside the pass-rate band."""
+        self.preflight()
+        for m in models:
+            check_pricing(m)
+        reason, summary = await self._calibrate(task, models)
+        if reason:
+            task.reject(reason)
+        else:
+            task.log(f"recalibrated: {summary}")
+        self.store.save(task)
+        return task
+
+    async def _calibrate(self, task: Task, models: list[str]) -> tuple[str | None, str]:
+        """Run any missing attempts for `models`, then apply the pass-rate band and gaming rules to them.
+        Returns (rejection reason or None, summary)."""
         await self.ensure_image(task)
         done = {(a.model, a.index) for a in task.attempts}
-        todo = [
-            (m, i)
-            for m in self.settings.solver_models
-            for i in range(self.settings.attempts_per_model)
-            if (m, i) not in done
-        ]
+        todo = [(m, i) for m in models for i in range(self.settings.attempts_per_model) if (m, i) not in done]
         sem = asyncio.Semaphore(self.settings.max_parallel_attempts)
 
         async def run_one(model: str, index: int) -> None:
@@ -429,24 +447,21 @@ class Pipeline:
 
         await asyncio.gather(*(run_one(m, i) for m, i in todo))
 
-        relevant = [a for a in task.attempts if a.model in self.settings.solver_models]
+        relevant = [a for a in task.attempts if a.model in models]
         task.pass_rate = sum(a.resolved for a in relevant) / len(relevant)
         per_model = {
             m: f"{sum(a.resolved for a in relevant if a.model == m)}/{sum(a.model == m for a in relevant)}"
-            for m in self.settings.solver_models
+            for m in models
         }
         summary = f"pass rate {task.pass_rate:.0%} ({per_model})"
-        gamed = [a for a in relevant if a.judge_verdict == JudgeVerdict.GAMED]
+        gamed = next((a for a in relevant if a.judge_verdict == JudgeVerdict.GAMED), None)
         if gamed:
-            task.reject(
-                f"tests can be gamed: solver {gamed[0].model} #{gamed[0].index} passed by gaming them. {summary}"
-            )
-        elif task.pass_rate > self.settings.max_pass_rate:
-            task.reject(f"too easy: {summary}")
-        elif task.pass_rate == 0 and not self.settings.allow_zero_pass_rate:
-            task.reject(f"no model solved it, likely broken or underspecified: {summary}")
-        else:
-            task.advance(Stage.CALIBRATED, summary)
+            return f"tests can be gamed: solver {gamed.model} #{gamed.index} passed by gaming them. {summary}", summary
+        if task.pass_rate > self.settings.max_pass_rate:
+            return f"too easy: {summary}", summary
+        if task.pass_rate == 0 and not self.settings.allow_zero_pass_rate:
+            return f"no model solved it, likely broken or underspecified: {summary}", summary
+        return None, summary
 
     # ---------------------------------------------------------------- red team
 

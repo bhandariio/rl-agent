@@ -107,6 +107,25 @@ def revalidate(
 
 
 @app.command()
+def recalibrate(
+    models: Annotated[list[str], typer.Option("--model", help="Solver model(s), e.g. openai:gpt-6.2-sol")],
+    task_ids: Annotated[list[str] | None, typer.Argument(help="Default: every task awaiting human review")] = None,
+) -> None:
+    """Re-run only the difficulty check with other solver models (e.g. frontier models before review)."""
+    p = _pipeline()
+    tasks = (
+        [p.store.load(i) for i in task_ids] if task_ids else [t for t in p.store.all() if t.stage == Stage.REDTEAMED]
+    )
+
+    async def go() -> None:
+        for t in tasks:
+            t = await p.recalibrate(t, models)
+            typer.echo(f"{t.id}: {t.stage} - {t.rejection_reason or t.events[-1].message}")
+
+    asyncio.run(go())
+
+
+@app.command()
 def rejudge(task_ids: Annotated[list[str], typer.Argument()]) -> None:
     """Re-run only the judge on red-teamed tasks' saved patches (e.g. after changing RLA_JUDGE_MODEL)."""
     p = _pipeline()
