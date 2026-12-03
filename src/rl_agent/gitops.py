@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import shlex
 import shutil
 from pathlib import Path
@@ -52,3 +53,13 @@ async def export_snapshot(clone: Path, commit: str, dest: Path) -> None:
     _, err = await proc.communicate()
     if proc.returncode != 0:
         raise GitError(f"git archive failed: {err.decode(errors='replace')}")
+
+
+async def version_at(clone: Path, commit: str) -> str:
+    """The project version at `commit`, from the nearest tag (e.g. "v1.7.0" -> "1.7.0"); "0.0.0" if untagged."""
+    try:
+        tag = (await git("describe", "--tags", "--abbrev=0", commit, cwd=clone)).strip()
+    except GitError:
+        return "0.0.0"
+    m = re.search(r"\d+(?:\.\d+)*", tag)
+    return m.group(0) if m else "0.0.0"

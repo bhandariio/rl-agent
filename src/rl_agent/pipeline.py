@@ -165,6 +165,7 @@ class Pipeline:
         clone = await gitops.ensure_clone(task.candidate.repo, self.settings.repos_dir)
         dest = self.store.dir(task.id) / SNAPSHOT
         await gitops.export_snapshot(clone, task.base_commit, dest)
+        task.version = await gitops.version_at(clone, task.base_commit)
         return dest
 
     async def _build(self, task: Task, spec: EnvSpec) -> sandbox.ExecResult:
@@ -172,6 +173,7 @@ class Pipeline:
             task.image_tag,
             self.store.dir(task.id) / "build",
             spec,
+            version=task.version,
             timeout=self.settings.build_timeout_s,
             platform=self.settings.docker_platform,
         )
@@ -289,7 +291,7 @@ class Pipeline:
         task.full_suite = info["full_suite"]
         task.fail_to_pass = info["f2p"]
         task.pass_to_pass = info["p2p"]
-        self.store.write(task.id, "build/Dockerfile", sandbox.dockerfile(spec))
+        self.store.write(task.id, "build/Dockerfile", sandbox.dockerfile(spec, version=task.version))
         shutil.rmtree(snapshot, ignore_errors=True)
         flaky = f", ignoring {len(info['flaky'])} flaky tests" if info["flaky"] else ""
         task.advance(

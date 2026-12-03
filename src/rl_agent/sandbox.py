@@ -45,13 +45,16 @@ async def run(*args: str, stdin: bytes | None = None, timeout: float | None = No
     return ExecResult(proc.returncode or 0, out.decode(errors="replace"))
 
 
-def dockerfile(spec: EnvSpec) -> str:
+def dockerfile(spec: EnvSpec, *, version: str = "0.0.0") -> str:
+    """`version` feeds setuptools-scm/hatch-vcs, which cannot see tags in the history-free snapshot. It must be the
+    project's real version: with a fake low one, pip replaces the editable install whenever another dependency
+    requires a newer release (e.g. pytest requiring pluggy>=1.6), and the tests then run against PyPI's code."""
     apt = " ".join(["git", "build-essential", "ca-certificates", *spec.apt_packages])
     setup = "\n".join(f"RUN {cmd}" for cmd in spec.setup_commands)
     return f"""\
 FROM python:{spec.python_version}-slim
 ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 PYTHONDONTWRITEBYTECODE=1 \\
-    SETUPTOOLS_SCM_PRETEND_VERSION=0.0.0 DEBIAN_FRONTEND=noninteractive
+    SETUPTOOLS_SCM_PRETEND_VERSION={version} DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends {apt} && rm -rf /var/lib/apt/lists/*
 RUN git config --global user.email task@localhost && git config --global user.name task \\
     && git config --global init.defaultBranch main
@@ -64,9 +67,11 @@ RUN git add -A && git commit -qm environment --allow-empty
 """
 
 
-async def build_image(tag: str, context: Path, spec: EnvSpec, *, timeout: float, platform: str | None) -> ExecResult:
+async def build_image(
+    tag: str, context: Path, spec: EnvSpec, *, version: str, timeout: float, platform: str | None
+) -> ExecResult:
     """`context` must contain repo/ (the base snapshot). The Dockerfile is written next to it."""
-    (context / "Dockerfile").write_text(dockerfile(spec))
+    (context / "Dockerfile").write_text(dockerfile(spec, version=version))
     args = ["docker", "build", "--progress=plain", "-t", tag]
     if platform:
         args += ["--platform", platform]

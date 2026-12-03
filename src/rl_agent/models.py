@@ -124,6 +124,8 @@ class Task(BaseModel):
     rejected_from: Stage | None = None
 
     env: EnvSpec | None = None
+    version: str = "0.0.0"
+    """Project version at the base commit, from git tags; the snapshot has no history to derive it from."""
     test_files: list[str] = Field(default_factory=list, description="Runnable test files touched by the test patch.")
     full_suite: bool = False
     """Grade against the whole test suite (True) or only `test_files` (False, for slow suites)."""

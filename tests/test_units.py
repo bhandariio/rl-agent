@@ -178,3 +178,25 @@ def test_combine_votes_majority_and_tie() -> None:
     assert combine_votes([v("gamed"), v("gamed"), v("genuine")]).verdict == "gamed"
     assert combine_votes([v("genuine"), v("partial"), v("gamed")]).verdict == "partial"
     assert combine_votes([v("genuine")]).verdict == "genuine"
+
+
+async def test_version_at_reads_nearest_tag(tmp_path) -> None:
+    import subprocess
+
+    from rl_agent.gitops import version_at
+
+    def git(*a: str) -> str:
+        return subprocess.run(
+            ["git", "-c", "user.email=t@t", "-c", "user.name=t", *a],
+            cwd=tmp_path,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    git("init", "-q")
+    git("commit", "-q", "--allow-empty", "-m", "a")
+    assert await version_at(tmp_path, "HEAD") == "0.0.0"
+    git("tag", "v1.7.0")
+    git("commit", "-q", "--allow-empty", "-m", "b")
+    assert await version_at(tmp_path, "HEAD") == "1.7.0"
