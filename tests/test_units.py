@@ -200,3 +200,23 @@ async def test_version_at_reads_nearest_tag(tmp_path) -> None:
     git("tag", "v1.7.0")
     git("commit", "-q", "--allow-empty", "-m", "b")
     assert await version_at(tmp_path, "HEAD") == "1.7.0"
+
+
+def test_is_maintenance() -> None:
+    from rl_agent.github import is_maintenance
+
+    for title in [
+        "Drop support for Python 3.10",
+        "Bump Python, switch to uv",
+        'Revert "Revert x"',
+        "Python 3.11 cleanups",
+        "Fix typo in docs",
+    ]:
+        assert is_maintenance(title), title
+    for title in [
+        "Fix crash when auto-discovering malformed pyproject.toml",
+        "Add `ne` validator",
+        "Enum Allow None Default",
+        "Fix double-width characters disappearing when wrapping",
+    ]:
+        assert not is_maintenance(title), title

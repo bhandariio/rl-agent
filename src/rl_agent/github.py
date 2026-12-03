@@ -18,6 +18,18 @@ from .patches import is_test_module, is_test_path
 
 log = logging.getLogger(__name__)
 
+# Housekeeping PRs (version drops, bumps, reverts, cleanups) rarely make good tasks: the "fix" is mechanical.
+_MAINTENANCE = re.compile(
+    r"\b(drop(ped)?\s+(support\s+for\s+)?python|bump|revert|cleanups?|clean\s+up|typos?|"
+    r"release|changelog|pre-commit|ci|lint|deprecat\w*|switch\s+to\s+uv|python\s+3\.\d+\s+cleanups?)\b",
+    re.IGNORECASE,
+)
+
+
+def is_maintenance(title: str) -> bool:
+    return bool(_MAINTENANCE.search(title))
+
+
 _CLOSING_REF = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#(\d+)", re.IGNORECASE)
 
 
@@ -114,7 +126,7 @@ async def mine_repo(
     async for pr in gh.merged_prs(repo, max_pages):
         if len(out) >= limit:
             break
-        if make_task_id(repo, pr["number"]) in skip:
+        if make_task_id(repo, pr["number"]) in skip or is_maintenance(pr["title"]):
             continue
         files = await gh.pr_files(repo, pr["number"])
         if len(files) >= 100:  # truncated listing; too big anyway
