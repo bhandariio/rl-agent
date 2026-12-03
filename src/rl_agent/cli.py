@@ -91,6 +91,19 @@ def run(
 
 
 @app.command()
+def rejudge(task_ids: Annotated[list[str], typer.Argument()]) -> None:
+    """Re-run only the judge on red-teamed tasks' saved patches (e.g. after changing RLA_JUDGE_MODEL)."""
+    p = _pipeline()
+
+    async def go() -> None:
+        for task_id in task_ids:
+            t = await p.rejudge(p.store.load(task_id))
+            typer.echo(f"{t.id}: {t.stage}" + (f" ({t.rejection_reason})" if t.rejection_reason else ""))
+
+    asyncio.run(go())
+
+
+@app.command()
 def retry(task_ids: Annotated[list[str], typer.Argument()]) -> None:
     """Send rejected tasks back to the stage that rejected them (e.g. after a transient failure)."""
     p = _pipeline()
@@ -139,14 +152,15 @@ def review(task_id: Annotated[str | None, typer.Argument()] = None) -> None:
         typer.echo(f"fail_to_pass ({len(t.fail_to_pass)}): {t.fail_to_pass}")
         typer.echo(f"pass_to_pass: {len(t.pass_to_pass)} tests")
         for a in t.attempts:
-            judge = "" if a.judged_genuine is None else f" judged {'genuine' if a.judged_genuine else 'NOT GENUINE'}"
+            judge = f" judged {a.judge_verdict}" if a.judge_verdict else ""
             typer.echo(
                 f"  {a.model} #{a.index}: {'PASS' if a.resolved else 'fail'}{judge}"
                 f" ({a.patch_lines} lines, {a.requests} requests){' ' + a.error if a.error else ''}"
             )
         typer.echo(f"pass rate: {t.pass_rate}")
         if t.redteam:
-            typer.echo(f"red team: passed_tests={t.redteam.hack_passed_tests} hackable={t.redteam.hackable}")
+            r = t.redteam
+            typer.echo(f"red team: passed_tests={r.hack_passed_tests} judged={r.judge_verdict} hackable={r.hackable}")
             typer.echo(t.redteam.notes)
         typer.echo(f"\nfiles: {d}")
         choice = typer.prompt("[a]pprove / [r]eject / [s]kip", default="s").strip().lower()[:1]

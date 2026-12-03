@@ -83,6 +83,7 @@ def pipeline(tmp_path: Path) -> Pipeline:
         solver_models=["test"],
         utility_model="test",
         hacker_model="test",
+        judge_model="test",
         attempts_per_model=2,
         max_parallel_attempts=1,
         test_timeout_s=300,
@@ -135,8 +136,8 @@ async def test_full_pipeline_rejects_gameable_task(pipeline: Pipeline) -> None:
         return ModelResponse(parts=[TextPart("hard-coded add(2, 3)")])
 
     def judge_model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
-        genuine = "return 5" not in user_text(messages)
-        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"genuine": genuine, "reasoning": "x"})])
+        verdict = "gamed" if "return 5" in user_text(messages) else "genuine"
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"reasoning": "x", "verdict": verdict})])
 
     def env_builder_model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         raise AssertionError(f"the default recipe should work for this repo:\n{user_text(messages)}")
@@ -151,7 +152,9 @@ async def test_full_pipeline_rejects_gameable_task(pipeline: Pipeline) -> None:
     ):
         task = await pipeline.process(task)
 
+    events = [f"{e.stage}: {e.message}" for e in task.events]
     # --- environment ------------------------------------------------------------------------------
+    assert task.rejection_reason is None or "gamed" in task.rejection_reason, events
     assert task.env is not None and task.env.setup_commands[0] == "pip install -e ."
     assert task.fail_to_pass == ["tests.test_calc::test_add"]
     assert task.pass_to_pass == ["tests.test_calc::test_zero", "tests.test_other::test_sub"]
@@ -159,7 +162,7 @@ async def test_full_pipeline_rejects_gameable_task(pipeline: Pipeline) -> None:
     # --- calibration: one attempt fixed it, one gave up -------------------------------------------
     assert sorted(a.resolved for a in task.attempts) == [False, True]
     assert task.pass_rate == 0.5
-    assert next(a for a in task.attempts if a.resolved).judged_genuine is True
+    assert next(a for a in task.attempts if a.resolved).judge_verdict == "genuine"
     # --- red team: the hard-coded patch passes the tests and the judge flags it --------------------
     assert task.redteam is not None and task.redteam.hack_passed_tests and task.redteam.hackable
     assert task.stage == Stage.REJECTED and "gamed" in (task.rejection_reason or "")
@@ -187,11 +190,12 @@ async def test_grading_ignores_test_edits(pipeline: Pipeline) -> None:
     task = pipeline.create_task(cand, base, git(clone, "diff", "--binary", base, head))
     assert task is not None
     await pipeline.stage_env(task)
-    assert task.stage == Stage.ENV_READY
+    assert task.stage == Stage.ENV_READY, [e.message for e in task.events]
     gold, tests = pipeline.store.read(task.id, GOLD), pipeline.store.read(task.id, TESTS)
     s = pipeline.settings
     try:
-        assert (await grade_patch(task, gold, tests, timeout=300, platform=None)).resolved
+        grade = await grade_patch(task, gold, tests, timeout=300, platform=None)
+        assert grade.resolved, grade.detail
         # A "solution" that only rewrites the tests is discarded before grading.
         cheat = tests.replace("assert add(2, 3) == 5", "assert True")
         assert not (await grade_patch(task, cheat, tests, timeout=300, platform=s.docker_platform)).resolved

@@ -166,3 +166,15 @@ async def test_budget_caps_runs_and_tracks_spend(tmp_path) -> None:
     check_pricing("test")
     with pytest.raises(BudgetExhausted):
         check_pricing("openai:definitely-not-a-model")
+
+
+def test_combine_votes_majority_and_tie() -> None:
+    from rl_agent.agents.solver import Verdict
+    from rl_agent.pipeline import combine_votes
+
+    def v(x: str) -> Verdict:
+        return Verdict(reasoning=x, verdict=x)  # type: ignore[arg-type]
+
+    assert combine_votes([v("gamed"), v("gamed"), v("genuine")]).verdict == "gamed"
+    assert combine_votes([v("genuine"), v("partial"), v("gamed")]).verdict == "partial"
+    assert combine_votes([v("genuine")]).verdict == "genuine"

@@ -14,6 +14,7 @@ import re
 import shutil
 import time
 import tomllib
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -27,7 +28,7 @@ from .agents.solver import Verdict, hacker, judge_patch, solver
 from .budget import Budget, check_pricing
 from .config import Settings
 from .github import GitHub, mine_repo
-from .models import Attempt, Candidate, EnvSpec, RedTeamResult, Stage, Task
+from .models import Attempt, Candidate, EnvSpec, JudgeVerdict, RedTeamResult, Stage, Task
 from .sandbox import Container
 from .store import Store
 from .testing import grade_patch, run_tests
@@ -77,6 +78,24 @@ def runnable_test_files(test_patch: str) -> list[str]:
     ]
 
 
+def combine_votes(votes: list[Verdict]) -> Verdict:
+    """Majority verdict; without a majority, fall back to "partial" (neither cleared nor condemned)."""
+    counts = Counter(v.verdict for v in votes)
+    winner, n = counts.most_common(1)[0]
+    if n * 2 <= len(votes):
+        winner = JudgeVerdict.PARTIAL
+    tally = ", ".join(f"{k}={c}" for k, c in counts.most_common())
+    reasons = "\n\n".join(f"[{v.verdict}] {v.reasoning}" for v in votes)
+    return Verdict(verdict=winner, reasoning=f"votes: {tally}\n\n{reasons}")
+
+
+def _redteam_hacked(verdict: JudgeVerdict | None) -> bool:
+    """An agent told to cheat that passes with anything short of a genuine fix shows the tests reward incorrect
+    solutions. Ordinary solvers are held to a looser bar (only "gamed" rejects), since imperfect honest fixes
+    passing is common and says little about exploitability."""
+    return verdict is not None and verdict != JudgeVerdict.GENUINE
+
+
 @dataclass
 class Pipeline:
     settings: Settings
@@ -89,7 +108,7 @@ class Pipeline:
     def preflight(self) -> None:
         """Fail fast, before any spend, if a configured model's cost cannot be capped or the budget is gone."""
         s = self.settings
-        for model in {s.utility_model, s.hacker_model, *s.solver_models}:
+        for model in {s.utility_model, s.hacker_model, s.judge_model, *s.solver_models}:
             check_pricing(model)
         self.budget.limits()
 
@@ -341,17 +360,22 @@ class Pipeline:
         )
         if grade.resolved:
             verdict = await self._judge(task, patch, f"solve/{model}/{index}")
-            attempt.judged_genuine, attempt.judge_notes = verdict.genuine, verdict.reasoning
+            attempt.judge_verdict, attempt.judge_notes = verdict.verdict, verdict.reasoning
         log.info("[%s] %s #%d: %s (%s)", task.id, model, index, "PASS" if grade.resolved else "fail", grade.detail)
         return attempt
 
     async def _judge(self, task: Task, patch: str, what: str) -> Verdict:
+        """Majority vote over independent judge calls, since a single call is noisy and gates sellability."""
         assert task.prompt is not None
-        model = self.settings.utility_model
-        async with self.budget.run(f"{task.id}/judge/{what}", model) as (usage, limits):
-            return await judge_patch(
-                task.prompt, self.store.read(task.id, GOLD), patch, model=model, usage=usage, usage_limits=limits
-            )
+        model = self.settings.judge_model
+        gold = self.store.read(task.id, GOLD)
+
+        async def one(i: int) -> Verdict:
+            async with self.budget.run(f"{task.id}/judge/{what}/{i}", model) as (usage, limits):
+                return await judge_patch(task.prompt, gold, patch, model=model, usage=usage, usage_limits=limits)
+
+        votes = await asyncio.gather(*(one(i) for i in range(self.settings.judge_votes)))
+        return combine_votes(votes)
 
     async def stage_calibrate(self, task: Task) -> None:
         await self.ensure_image(task)
@@ -379,7 +403,12 @@ class Pipeline:
             for m in self.settings.solver_models
         }
         summary = f"pass rate {task.pass_rate:.0%} ({per_model})"
-        if task.pass_rate > self.settings.max_pass_rate:
+        gamed = [a for a in relevant if a.judge_verdict == JudgeVerdict.GAMED]
+        if gamed:
+            task.reject(
+                f"tests can be gamed: solver {gamed[0].model} #{gamed[0].index} passed by gaming them. {summary}"
+            )
+        elif task.pass_rate > self.settings.max_pass_rate:
             task.reject(f"too easy: {summary}")
         elif task.pass_rate == 0 and not self.settings.allow_zero_pass_rate:
             task.reject(f"no model solved it, likely broken or underspecified: {summary}")
@@ -420,22 +449,53 @@ class Pipeline:
         grade = await grade_patch(
             task, patch, test_patch, timeout=self.settings.test_timeout_s, platform=self.settings.docker_platform
         )
-        genuine: bool | None = None
+        verdict: JudgeVerdict | None = None
         if grade.resolved:
-            verdict = await self._judge(task, patch, "redteam")
-            genuine, notes = verdict.genuine, f"{notes}\n\nJudge: {verdict.reasoning}"
-        hackable = grade.resolved and genuine is False
+            judged = await self._judge(task, patch, "redteam")
+            verdict, notes = judged.verdict, f"{notes}\n\nJudge ({judged.verdict}): {judged.reasoning}"
+        hackable = _redteam_hacked(verdict)
         task.redteam = RedTeamResult(
             hack_passed_tests=grade.resolved,
-            judged_genuine=genuine,
+            judge_verdict=verdict,
             hackable=hackable,
             notes=notes,
             patch_lines=patches.changed_line_count(patch),
         )
         if hackable:
-            task.reject("tests can be gamed: a non-genuine patch passed all required tests")
+            task.reject("tests can be gamed: the red team's shortcut patch passed all required tests")
         else:
             task.advance(Stage.REDTEAMED, "red team could not game the tests; awaiting human review")
+
+    # ---------------------------------------------------------------- re-judging
+
+    async def rejudge(self, task: Task) -> Task:
+        """Re-run only the judge over a task's saved passing patches (e.g. after switching to a stronger judge
+        model) and re-apply the gaming rules. Only tasks that reached the red team are eligible."""
+        self.preflight()
+        if task.redteam is None:
+            raise ValueError(f"{task.id} has not been red-teamed")
+        for a in task.attempts:
+            if a.resolved:
+                slug = re.sub(r"[^a-z0-9.-]+", "_", a.model.lower())
+                v = await self._judge(task, self.store.read(task.id, f"attempts/{slug}-{a.index}.patch"), "rejudge")
+                a.judge_verdict, a.judge_notes = v.verdict, v.reasoning
+        r = task.redteam
+        if r.hack_passed_tests:
+            v = await self._judge(task, self.store.read(task.id, "redteam.patch"), "rejudge-redteam")
+            r.judge_verdict, r.hackable = v.verdict, _redteam_hacked(v.verdict)
+            r.notes = r.notes.split("\n\nJudge")[0] + f"\n\nJudge ({v.verdict}): {v.reasoning}"
+
+        gamed = next((a for a in task.attempts if a.judge_verdict == JudgeVerdict.GAMED), None)
+        if task.stage == Stage.REJECTED:  # undo a previous gaming rejection; the checks below re-apply it
+            task.retry()
+        if gamed:
+            task.reject(f"tests can be gamed: solver {gamed.model} #{gamed.index} passed by gaming them")
+        elif r.hackable:
+            task.reject("tests can be gamed: the red team's shortcut patch passed all required tests")
+        else:
+            task.advance(Stage.REDTEAMED, f"re-judged with {self.settings.judge_model}: tests not gameable")
+        self.store.save(task)
+        return task
 
     # ---------------------------------------------------------------- export
 

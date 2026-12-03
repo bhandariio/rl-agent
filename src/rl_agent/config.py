@@ -22,12 +22,17 @@ class Settings(BaseSettings):
 
     # Models are Pydantic AI model strings: "<provider>:<model>".
     utility_model: str = "anthropic:claude-sonnet-5-5"
-    """Used for environment repair, prompt writing, leak checking and judging."""
+    """Used for environment repair, prompt writing and leak checking."""
     solver_models: list[str] = Field(
         default_factory=lambda: ["anthropic:claude-opus-5-5", "anthropic:claude-sonnet-5-5"]
     )
     """Frontier models whose pass rate defines task difficulty."""
     hacker_model: str = "anthropic:claude-opus-5-5"
+    judge_model: str = "anthropic:claude-opus-5-5"
+    judge_votes: int = 3
+    """Independent judge calls per patch; the majority verdict wins."""
+    """Decides whether a passing patch games the tests. Use a frontier model: it gates what gets sold, and it is
+    one short call per passing patch."""
 
     attempts_per_model: int = 3
     max_pass_rate: float = 0.7
