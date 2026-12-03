@@ -153,6 +153,14 @@ class Task(BaseModel):
         self.rejected_from = self.stage
         self.advance(Stage.REJECTED, reason)
 
+    def reset(self, reason: str) -> None:
+        """Start over from the environment stage, dropping everything derived from it."""
+        self.env, self.test_files, self.full_suite = None, [], False
+        self.fail_to_pass, self.pass_to_pass, self.prompt = [], [], None
+        self.attempts, self.pass_rate, self.redteam, self.review = [], None, None, None
+        self.rejection_reason, self.rejected_from = None, None
+        self.advance(Stage.MINED, f"reset: {reason}")
+
     def retry(self) -> None:
         """Undo a rejection, e.g. one caused by a transient infrastructure failure."""
         if self.stage != Stage.REJECTED or self.rejected_from is None:

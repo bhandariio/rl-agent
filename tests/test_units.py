@@ -220,3 +220,13 @@ def test_is_maintenance() -> None:
         "Fix double-width characters disappearing when wrapping",
     ]:
         assert not is_maintenance(title), title
+
+
+def test_reset_clears_derived_state() -> None:
+    from rl_agent.models import Stage
+
+    t = _task()
+    t.prompt, t.pass_rate = "p", 0.5
+    t.advance(Stage.CALIBRATED, "x")
+    t.reset("grader changed")
+    assert t.stage == Stage.MINED and t.prompt is None and t.fail_to_pass == [] and t.pass_rate is None

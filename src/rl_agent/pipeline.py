@@ -499,6 +499,20 @@ class Pipeline:
         else:
             task.advance(Stage.REDTEAMED, "red team could not game the tests; awaiting human review")
 
+    # ---------------------------------------------------------------- revalidation
+
+    async def revalidate(self, task: Task) -> bool:
+        """Re-grade the reference fix with the current grader (e.g. after a grading fix). If it no longer
+        passes, the recorded test lists are wrong, so the task goes back to the environment stage."""
+        if task.env is None:
+            return True
+        await self.ensure_image(task)
+        grade = await self.grade(task, self.store.read(task.id, GOLD))
+        if not grade.resolved:
+            task.reset(f"reference fix fails the current grader: {grade.detail}")
+            self.store.save(task)
+        return grade.resolved
+
     # ---------------------------------------------------------------- re-judging
 
     async def rejudge(self, task: Task) -> Task:

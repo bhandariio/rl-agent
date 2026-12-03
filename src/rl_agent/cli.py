@@ -91,6 +91,22 @@ def run(
 
 
 @app.command()
+def revalidate(
+    task_ids: Annotated[list[str] | None, typer.Argument(help="Default: every task with an environment")] = None,
+) -> None:
+    """Re-grade reference fixes with the current grader; tasks that fail go back to the environment stage."""
+    p = _pipeline()
+    tasks = [p.store.load(i) for i in task_ids] if task_ids else [t for t in p.store.all() if t.env is not None]
+
+    async def go() -> None:
+        for t in tasks:
+            ok = await p.revalidate(t)
+            typer.echo(f"{t.id}: {'ok' if ok else 'reset to mined'}")
+
+    asyncio.run(go())
+
+
+@app.command()
 def rejudge(task_ids: Annotated[list[str], typer.Argument()]) -> None:
     """Re-run only the judge on red-teamed tasks' saved patches (e.g. after changing RLA_JUDGE_MODEL)."""
     p = _pipeline()
