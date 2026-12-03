@@ -18,7 +18,9 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
+from pydantic_ai import capture_run_messages
 from pydantic_ai.exceptions import UnexpectedModelBehavior, UsageLimitExceeded
+from pydantic_ai.messages import ModelMessage, is_retry
 
 from . import gitops, patches, sandbox
 from .agents.env_builder import EnvBuilderDeps, EnvCheck, build_env
@@ -76,6 +78,15 @@ def runnable_test_files(test_patch: str) -> list[str]:
         for f in patches.split_files(test_patch)
         if patches.is_test_module(f.path) and "\ndeleted file mode" not in f.text
     ]
+
+
+def last_retry_feedback(messages: list[ModelMessage]) -> str:
+    """The most recent feedback an output validator sent the model, to explain why a run gave up."""
+    for msg in reversed(messages):
+        for part in getattr(msg, "parts", []):
+            if is_retry(part):
+                return f"Last feedback: {str(part.content)[:1500]}"
+    return ""
 
 
 def combine_votes(votes: list[Verdict]) -> Verdict:
@@ -308,10 +319,11 @@ class Pipeline:
         )
         model = self.settings.utility_model
         try:
-            async with self.budget.run(f"{task.id}/prompt", model) as (usage, limits):
-                task.prompt = await write_prompt(deps, model=model, usage=usage, usage_limits=limits)
+            with capture_run_messages() as messages:
+                async with self.budget.run(f"{task.id}/prompt", model) as (usage, limits):
+                    task.prompt = await write_prompt(deps, model=model, usage=usage, usage_limits=limits)
         except (UnexpectedModelBehavior, UsageLimitExceeded) as e:
-            task.reject(f"could not write a prompt that passes leak review: {e}")
+            task.reject(f"could not write a prompt that passes leak review: {e}. {last_retry_feedback(messages)}")
             return
         self.store.write(task.id, "prompt.md", task.prompt)
         task.advance(Stage.PROMPTED, "prompt written and passed leak review")
