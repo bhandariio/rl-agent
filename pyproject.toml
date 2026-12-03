@@ -1,0 +1,45 @@
+[project]
+name = "rl-agent"
+version = "0.1.0"
+description = "Agent that mines GitHub for RL coding tasks, builds and calibrates them, and red-teams the tests"
+readme = "README.md"
+authors = [
+    { name = "Rahul Bhandari", email = "10rbhandari@gmail.com" }
+]
+requires-python = ">=3.11"
+dependencies = [
+    "httpx>=0.29.0",
+    "pydantic-ai-slim[anthropic,openai]>=2",
+    "pydantic-settings>=2.16.3",
+    "python-dotenv>=1.2.4",
+    "typer>=0.29.3",
+]
+
+[project.scripts]
+rl-agent = "rl_agent:main"
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.6",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["E741"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+# Scripted test models have no price, so cost caps cannot apply to them.
+filterwarnings = ["ignore::pydantic_ai.CostNotFoundWarning"]
