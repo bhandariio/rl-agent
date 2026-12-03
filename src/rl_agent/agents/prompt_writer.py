@@ -83,11 +83,19 @@ leak_reviewer: Agent[None, LeakReview] = Agent(
     instructions="""\
 You audit task prompts for coding-agent training. You see the prompt, the hidden reference fix, and the
 hidden tests. Decide:
-1. leaks_solution: does the prompt give away the implementation (code, exact edits, the specific approach)
-   beyond what a well-written bug report would say? Naming required public interfaces is NOT a leak.
+
+1. leaks_solution: does the prompt reveal HOW to implement the fix? That means code from the fix, internal
+   names the solver would have to discover (private helpers, variables, the specific lines or branches to
+   change), or the algorithm or data structure to use.
+   Describing WHAT must happen is required and is never a leak: observable behavior, inputs and expected
+   outputs, exception types and messages, public names and signatures, and which public functions are
+   affected. This holds even when the fix is small and the behavior makes the change obvious; that is
+   normal for a good bug report.
 2. underspecified: would a strong engineer, without seeing the tests, likely fail them because the prompt
    omits something the tests check (a name, signature, exact message, edge-case behavior)?
-List concrete problems so the writer can fix them.""",
+
+List concrete problems so the writer can fix them. Do not list problems that are not leaks under the
+definition above.""",
 )
 
 
