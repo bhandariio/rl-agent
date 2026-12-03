@@ -331,7 +331,10 @@ class Pipeline:
 
     async def stage_prompt(self, task: Task) -> None:
         deps = PromptDeps(
-            task=task, gold_patch=self.store.read(task.id, GOLD), test_patch=self.store.read(task.id, TESTS)
+            task=task,
+            gold_patch=self.store.read(task.id, GOLD),
+            test_patch=self.store.read(task.id, TESTS),
+            reviewer_model=self.settings.judge_model,
         )
         model = self.settings.utility_model
         try:

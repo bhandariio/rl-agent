@@ -31,6 +31,8 @@ class PromptDeps:
     task: Task
     gold_patch: str
     test_patch: str
+    reviewer_model: Model | str | None = None
+    """Model for the leak review; defaults to the writer's. Worth a stronger model: it gates the prompt."""
 
 
 def _signature_like(line: str) -> bool:
@@ -108,7 +110,7 @@ async def check_leaks(ctx: RunContext[PromptDeps], out: ProblemStatement) -> Pro
         f"<reference_fix>\n{truncate(ctx.deps.gold_patch, 30_000)}\n</reference_fix>\n\n"
         f"<hidden_tests>\n{truncate(ctx.deps.test_patch, 30_000)}\n</hidden_tests>\n\n"
         f"Tests that must go from failing to passing: {ctx.deps.task.fail_to_pass}",
-        model=ctx.model,
+        model=ctx.deps.reviewer_model or ctx.model,
         usage=ctx.usage,  # shared, so the writer's cost cap covers the reviewer too
         usage_limits=ctx.usage_limits,
     )

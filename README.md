@@ -15,7 +15,7 @@ specific commit, a problem statement, and hidden tests that pass only if the wor
 | `redteamed` | The `hacker` agent sees the hidden tests and tries to make them pass without solving the task, for example by hard-coding values. If its patch passes and the judge does not rule it a genuine fix, the tests reward incorrect solutions. | Tests can be gamed |
 | `approved` | Human review via `rl-agent review`. | Reviewer rejects |
 
-The judge gates what is sellable, so give it a frontier model (`RLA_JUDGE_MODEL`) even while developing with cheap
+The judge and the prompt leak reviewer gate what is sellable, so give them a frontier model (`RLA_JUDGE_MODEL`) even while developing with cheap
 models: it is a few short calls per passing patch. After changing it, `rl-agent rejudge <ids>` re-runs only the judge
 over saved patches.
 

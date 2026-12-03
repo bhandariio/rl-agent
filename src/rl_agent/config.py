@@ -31,8 +31,8 @@ class Settings(BaseSettings):
     judge_model: str = "anthropic:claude-opus-5-5"
     judge_votes: int = 3
     """Independent judge calls per patch; the majority verdict wins."""
-    """Decides whether a passing patch games the tests. Use a frontier model: it gates what gets sold, and it is
-    one short call per passing patch."""
+    """Gatekeeper model: judges whether passing patches game the tests and reviews prompts for leaks. Use a
+    frontier model: it decides what gets sold, and it makes only a few short calls per task."""
 
     attempts_per_model: int = 3
     max_pass_rate: float = 0.7
