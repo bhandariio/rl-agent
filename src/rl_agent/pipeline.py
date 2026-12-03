@@ -33,7 +33,7 @@ from .github import GitHub, mine_repo
 from .models import Attempt, Candidate, EnvSpec, JudgeVerdict, RedTeamResult, Stage, Task
 from .sandbox import Container
 from .store import Store
-from .testing import grade_patch, run_tests
+from .testing import Grade, grade_patch, run_tests
 
 log = logging.getLogger(__name__)
 
@@ -232,9 +232,11 @@ class Pipeline:
                 return await run_tests(c, spec, files, timeout=timeout)
 
         try:
-            before, after, again = await asyncio.gather(
-                run_with(test_patch), run_with(test_patch, gold), run_with(test_patch, gold)
-            )
+            before, after = await asyncio.gather(run_with(test_patch), run_with(test_patch, gold))
+            # Run the repeat later, not alongside: tests whose ids embed the time or other run-specific values
+            # then differ between the two runs and are dropped as unstable instead of becoming required.
+            await asyncio.sleep(1.5)
+            again = await run_with(test_patch, gold)
         except RuntimeError as e:
             return EnvCheck(False, str(e)), None
 
@@ -304,11 +306,25 @@ class Pipeline:
         task.pass_to_pass = info["p2p"]
         self.store.write(task.id, "build/Dockerfile", sandbox.dockerfile(spec, version=task.version))
         shutil.rmtree(snapshot, ignore_errors=True)
+        # The reference fix must pass the real grader; otherwise the task is unsolvable for everyone.
+        grade = await self.grade(task, self.store.read(task.id, GOLD))
+        if not grade.resolved:
+            task.reject(f"the reference fix fails grading: {grade.detail}")
+            return
         flaky = f", ignoring {len(info['flaky'])} flaky tests" if info["flaky"] else ""
         task.advance(
             Stage.ENV_READY,
             f"environment ok ({'full suite' if task.full_suite else 'touched files only'}): "
             f"{len(task.fail_to_pass)} fail-to-pass, {len(task.pass_to_pass)} pass-to-pass{flaky}",
+        )
+
+    async def grade(self, task: Task, patch: str) -> Grade:
+        return await grade_patch(
+            task,
+            patch,
+            self.store.read(task.id, TESTS),
+            timeout=self.settings.test_timeout_s,
+            platform=self.settings.docker_platform,
         )
 
     # ---------------------------------------------------------------- prompt

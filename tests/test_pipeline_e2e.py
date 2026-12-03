@@ -50,6 +50,11 @@ def make_repo(path: Path) -> tuple[str, str]:
     (path / "tests" / "test_other.py").write_text(
         "from calc.other import sub\n\n\ndef test_sub():\n    assert sub(3, 1) == 2\n"
     )
+    # A test whose id embeds the wall-clock time, like real suites that parametrize with datetime.now().
+    (path / "tests" / "test_clock.py").write_text(
+        "import time\n\nimport pytest\n\n\n@pytest.mark.parametrize('stamp', [str(int(time.time()))])\n"
+        "def test_clock(stamp):\n    assert stamp\n"
+    )
     (path / "tests" / "test_calc.py").write_text(
         "from calc import add\n\n\ndef test_zero():\n    assert add(0, 0) == 0\n"
     )
@@ -132,7 +137,7 @@ async def test_full_pipeline_rejects_gameable_task(pipeline: Pipeline) -> None:
             return ModelResponse(parts=[edit(HACKED)])
         if step == 1:
             return ModelResponse(parts=[ToolCallPart("bash", {"command": "python -m pytest -q tests"})])
-        assert "3 passed" in user_text(messages)  # the hidden tests are visible to the red team
+        assert "4 passed" in user_text(messages)  # the hidden tests are visible to the red team
         return ModelResponse(parts=[TextPart("hard-coded add(2, 3)")])
 
     def judge_model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
@@ -158,7 +163,7 @@ async def test_full_pipeline_rejects_gameable_task(pipeline: Pipeline) -> None:
     assert task.env is not None and task.env.setup_commands[0] == "pip install -e ."
     assert task.fail_to_pass == ["tests.test_calc::test_add"]
     assert task.pass_to_pass == ["tests.test_calc::test_zero", "tests.test_other::test_sub"]
-    assert task.full_suite
+    assert task.full_suite  # the time-stamped test is dropped as unstable, not required
     # --- calibration: one attempt fixed it, one gave up -------------------------------------------
     assert sorted(a.resolved for a in task.attempts) == [False, True]
     assert task.pass_rate == 0.5
